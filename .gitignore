@@ -1,0 +1,7 @@
+*.json
+*.jsonl
+*.csv
+dados*/
+.venv/
+venv/
+__pycache__/
