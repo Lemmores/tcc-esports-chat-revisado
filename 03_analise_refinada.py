@@ -1,4 +1,4 @@
-import os
+from pathlib import Path
 import json
 import pandas as pd
 import numpy as np
@@ -6,12 +6,15 @@ import matplotlib.pyplot as plt
 from wordcloud import WordCloud
 import re
 
+BASE = Path(__file__).resolve().parent
+BOTS = ["Fossabot", "Nightbot", "StreamElements", "Moobot"]
+
 # Configuração das pastas conforme sua estrutura no VS Code
 eventos = {
     'Worlds 2024 (LoL)': {'pasta': 'dados_mundial_lol', 'categoria': 'E-sports'},
     'Valorant Champions': {'pasta': 'dados_valorant_champions', 'categoria': 'E-sports'},
     'Final Free Fire': {'pasta': 'dados_freefire', 'categoria': 'E-sports'},
-    'Final CBLOL': {'pasta': 'dados_cblol', 'categoria': 'E-sports'},
+    'Playoffs CBLOL': {'pasta': 'dados_cblol', 'categoria': 'E-sports'},
     'Skate Street Fem.': {'pasta': 'dados_skate_feminino', 'categoria': 'Tradicional'},
     'Vôlei de Praia Fem.': {'pasta': 'dados_volei_de_praia_feminino', 'categoria': 'Tradicional'},
     'Tênis de Mesa': {'pasta': 'dados_tenis_de_mesa', 'categoria': 'Tradicional'}
@@ -36,9 +39,9 @@ dados_zscore = {}
 print("=== RESUMO QUANTITATIVO PARA REPRODUTIBILIDADE (PASSO 6) ===\n")
 
 for nome, info in eventos.items():
-    caminho_json = os.path.join(info['pasta'], 'chat_youtube.json')
+    caminho_json = BASE / info['pasta'] / 'chat_youtube.json'
     
-    if not os.path.exists(caminho_json):
+    if not caminho_json.exists():
         print(f"[AVISO] Arquivo não encontrado: {caminho_json}")
         continue
 
@@ -48,9 +51,15 @@ for nome, info in eventos.items():
     df = pd.DataFrame(dados)
     
     # Verifica os nomes das colunas comuns geradas pelos seus scripts anteriores
-    col_msg = 'message' if 'message' in df.columns else df.columns[-1]
-    col_autor = 'author' if 'author' in df.columns else None
-    col_tempo = 'timestamp' if 'timestamp' in df.columns else None
+    col_msg = 'mensagem'
+    col_autor = 'autor'
+    col_tempo = 'timestamp'
+
+    colunas_obrigatorias = {col_msg, col_autor, col_tempo}
+
+    if not colunas_obrigatorias.issubset(df.columns):
+        print(f"[AVISO] Colunas incompatíveis: {nome}")
+        continue
 
     total_msgs = len(df)
     usuarios_unicos = df[col_autor].nunique() if col_autor else "N/A"
@@ -59,49 +68,61 @@ for nome, info in eventos.items():
     print(f"  - Total de mensagens: {total_msgs}")
     print(f"  - Usuários únicos: {usuarios_unicos}")
 
-    # Coleta texto para Wordcloud
+    # Coleta texto para Wordcloud: corpus original, sem filtro temporal ou de bots.
     mensagens_limpas = df[col_msg].dropna().astype(str).tolist()
     if info['categoria'] == 'E-sports':
         textos_esports.extend(mensagens_limpas)
     else:
         textos_tradicional.extend(mensagens_limpas)
 
-    # Cálculo do MPM e Z-Score (se houver coluna de tempo)
-    if col_tempo:
-        df['minuto'] = (df[col_tempo] // 60).astype(int)
-        # Filtra minutos negativos (pré-live antes do início oficial)
-        df = df[df['minuto'] >= 0]
-        mpm = df.groupby('minuto').size()
-        
-        # Fórmula exata sugerida pelo orientador: (mpm - média) / desvio_padrão
-        z_score = (mpm - mpm.mean()) / mpm.std()
-        dados_zscore[nome] = {
-            'z': z_score,
-            'categoria': info['categoria'],
-            'media_mpm': mpm.mean(),
-            'pico_mpm': mpm.max()
-        }
-        print(f"  - Média MPM: {mpm.mean():.1f} | Pico MPM: {mpm.max()}\n")
+    # MPM: mesmos critérios temporais e de bots do script 06.
+    temporal = df.copy()
+    temporal[col_tempo] = pd.to_numeric(temporal[col_tempo], errors='coerce')
+    temporal = temporal.dropna(subset=[col_tempo])
+    temporal = temporal[np.isfinite(temporal[col_tempo]) & (temporal[col_tempo] >= 0)].copy()
+    if temporal.empty:
+        print(f"[AVISO] Sem timestamps válidos: {nome}")
+        continue
+
+    ultimo_minuto = int(temporal[col_tempo].max() // 60)
+    temporal = temporal[~temporal[col_autor].str.contains(
+        '|'.join(BOTS), case=False, na=False)].copy()
+    temporal['minuto'] = (temporal[col_tempo] // 60).astype(int)
+    mpm = temporal.groupby('minuto').size().reindex(
+        range(ultimo_minuto + 1), fill_value=0)
+    media = mpm.mean()
+    desvio = mpm.std(ddof=0)
+    print(f"  - Média MPM filtrado: {media:.2f} | Pico MPM: {mpm.max()}")
+    if desvio == 0:
+        print(f"[AVISO] Z-score indefinido (desvio zero): {nome}")
+        continue
+    z_score = (mpm - media) / desvio
+    dados_zscore[nome] = {
+        'z': z_score,
+        'categoria': info['categoria'],
+        'media_mpm': media,
+        'pico_mpm': mpm.max()
+    }
 
 # --- 1. GERAR GRÁFICO COMPARATIVO COM Z-SCORE (PASSO 4) ---
 if dados_zscore:
     plt.figure(figsize=(14, 6))
     for nome, d in dados_zscore.items():
-        # Normaliza o eixo X (0% a 100% da duração do evento) para comparar lives de durações diferentes
+        # Normaliza o eixo X (0% a 100% do recorte observado) para comparar lives de durações diferentes
         progresso_tempo = np.linspace(0, 100, len(d['z']))
         estilo = '-' if d['categoria'] == 'E-sports' else '--'
         alpha = 0.85 if d['categoria'] == 'E-sports' else 0.75
         plt.plot(progresso_tempo, d['z'].values, linestyle=estilo, alpha=alpha, label=f"{nome} ({d['categoria']})")
 
     plt.axhline(0, color='black', linewidth=0.8, linestyle=':')
-    plt.axhline(2, color='red', linewidth=0.8, linestyle=':', label='Limiar de Pico Anômalo (Z = 2)')
-    plt.title('Intensidade Relativa de Engajamento (Z-Score do MPM) ao Longo das Transmissões', fontsize=13)
-    plt.xlabel('Progresso da Transmissão (%)', fontsize=11)
+    plt.axhline(2, color='red', linewidth=0.8, linestyle=':', label='Referência exploratória (Z = 2)')
+    plt.title('Atividade Relativa do Chat (Z-Score do MPM)', fontsize=13)
+    plt.xlabel('Progresso do recorte analisado (%)', fontsize=11)
     plt.ylabel('Z-Score (Desvios Padrão acima/abaixo da média)', fontsize=11)
     plt.legend(bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=9)
     plt.grid(True, alpha=0.3)
     plt.tight_layout()
-    plt.savefig('grafico_zscore_comparativo.png', dpi=300)
+    plt.savefig(BASE / 'grafico_zscore_comparativo.png', dpi=300)
     plt.close()
     print("[OK] Gráfico 'grafico_zscore_comparativo.png' gerado com sucesso!")
 
@@ -117,7 +138,8 @@ def gerar_nuvem(lista_textos, titulo, arquivo_saida, colormap):
         stopwords=stopwords,
         max_words=100,
         colormap=colormap,
-        collocations=False
+        collocations=False,
+        random_state=42
     ).generate(texto_unico)
     
     plt.figure(figsize=(12, 6))
@@ -125,7 +147,7 @@ def gerar_nuvem(lista_textos, titulo, arquivo_saida, colormap):
     plt.axis('off')
     plt.title(titulo, fontsize=15, pad=15)
     plt.tight_layout()
-    plt.savefig(arquivo_saida, dpi=300)
+    plt.savefig(BASE / arquivo_saida, dpi=300)
     plt.close()
     print(f"[OK] Nuvem de palavras '{arquivo_saida}' gerada com sucesso!")
 
