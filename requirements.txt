@@ -4,3 +4,4 @@ matplotlib
 seaborn
 wordcloud
 yt-dlp
+langdetect==1.0.9
