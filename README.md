@@ -37,3 +37,37 @@ classificação automática.
 Os registros brutos e convertidos dos chats não são
 disponibilizados neste repositório, visando preservar
 a privacidade dos usuários.
+
+## Análise estatística do MPM
+
+O script `06_analise_mpm.py` calcula estatísticas descritivas
+das mensagens por minuto (MPM) das sete transmissões analisadas.
+
+### Execução
+
+```bash
+python 06_analise_mpm.py
+```
+
+### Métricas calculadas
+
+- Total de mensagens após filtragem;
+- Quantidade de minutos analisados;
+- Minutos sem mensagens;
+- MPM médio;
+- Mediana;
+- Desvio-padrão populacional;
+- Coeficiente de variação (CV);
+- Pico máximo de mensagens por minuto.
+
+Os intervalos sem mensagens são preenchidos com zero.
+São descartados timestamps inválidos ou negativos e
+mensagens de bots conhecidos.
+
+Os resultados agregados são disponibilizados no arquivo
+`resultado_mpm.csv`.
+
+O MPM não é normalizado pela audiência simultânea.
+As comparações possuem caráter exploratório e não
+permitem estabelecer relações causais entre modalidade
+esportiva e intensidade de engajamento.
